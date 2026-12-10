@@ -12,6 +12,7 @@ from autonote.config import (
     MIN_BPM,
     TIME_SIGNATURES,
 )
+from autonote.notation import export_musicxml, note_events_to_score
 from autonote.transcription import transcribe_audio
 
 NOTE_TABLE_HEADERS = [
@@ -28,12 +29,13 @@ def handle_transcribe(
     key_signature: str,
     time_signature: str,
     bpm: float | int | None,
-) -> tuple[str, list[list[int | float | str]], str | None]:
-    """Run Basic Pitch transcription and format results for the Gradio UI."""
+) -> tuple[str, list[list[int | float | str]], str | None, str | None]:
+    """Run Basic Pitch transcription and MusicXML export for the Gradio UI."""
     if not audio_path:
         return (
             "Please record audio or upload an audio file before transcribing.",
             [],
+            None,
             None,
         )
 
@@ -42,12 +44,20 @@ def handle_transcribe(
             f"Please enter a tempo between {MIN_BPM} and {MAX_BPM} BPM.",
             [],
             None,
+            None,
         )
 
     try:
         result = transcribe_audio(audio_path)
+        score = note_events_to_score(
+            result.note_events,
+            key_signature=key_signature,
+            time_signature=time_signature,
+            bpm=bpm,
+        )
+        musicxml_path = export_musicxml(score, stem=Path(audio_path).stem)
     except (ValueError, FileNotFoundError, RuntimeError) as exc:
-        return str(exc), [], None
+        return str(exc), [], None, None
 
     rows: list[list[int | float | str]] = [
         [
@@ -63,7 +73,7 @@ def handle_transcribe(
         f"Detected {len(result.note_events)} note(s) in '{Path(audio_path).name}' "
         f"(Settings: {key_signature}, {time_signature}, {int(bpm)} BPM)."
     )
-    return status, rows, result.midi_path
+    return status, rows, result.midi_path, musicxml_path
 
 
 def build_ui() -> gr.Blocks:
@@ -117,6 +127,10 @@ def build_ui() -> gr.Blocks:
             label="Generated MIDI",
             interactive=False,
         )
+        musicxml_download = gr.File(
+            label="Generated MusicXML",
+            interactive=False,
+        )
 
         transcribe_button.click(
             fn=handle_transcribe,
@@ -126,7 +140,7 @@ def build_ui() -> gr.Blocks:
                 time_signature_input,
                 bpm_input,
             ],
-            outputs=[status_output, notes_table, midi_download],
+            outputs=[status_output, notes_table, midi_download, musicxml_download],
         )
 
     return demo

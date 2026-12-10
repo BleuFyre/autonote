@@ -17,7 +17,7 @@ def test_build_ui_returns_blocks() -> None:
 
 def test_handle_transcribe_requires_audio() -> None:
     """Callback rejects missing audio input."""
-    status, rows, midi_path = handle_transcribe(
+    status, rows, midi_path, musicxml_path = handle_transcribe(
         None,
         DEFAULT_KEY_SIGNATURE,
         DEFAULT_TIME_SIGNATURE,
@@ -26,6 +26,7 @@ def test_handle_transcribe_requires_audio() -> None:
     assert "Please record audio or upload an audio file" in status
     assert rows == []
     assert midi_path is None
+    assert musicxml_path is None
 
 
 def test_handle_transcribe_validates_bpm(tmp_path: Path) -> None:
@@ -33,7 +34,7 @@ def test_handle_transcribe_validates_bpm(tmp_path: Path) -> None:
     dummy_audio = tmp_path / "sample.wav"
     dummy_audio.write_bytes(b"RIFF")
 
-    status, rows, midi_path = handle_transcribe(
+    status, rows, midi_path, musicxml_path = handle_transcribe(
         str(dummy_audio),
         DEFAULT_KEY_SIGNATURE,
         DEFAULT_TIME_SIGNATURE,
@@ -42,6 +43,7 @@ def test_handle_transcribe_validates_bpm(tmp_path: Path) -> None:
     assert "tempo between" in status
     assert rows == []
     assert midi_path is None
+    assert musicxml_path is None
 
 
 def test_handle_transcribe_formats_results(tmp_path: Path) -> None:
@@ -65,7 +67,7 @@ def test_handle_transcribe_formats_results(tmp_path: Path) -> None:
     )
 
     with patch("autonote.ui.transcribe_audio", return_value=mock_result):
-        status, rows, midi_path = handle_transcribe(
+        status, rows, midi_path, musicxml_path = handle_transcribe(
             str(dummy_audio),
             "G Major",
             "3/4",
@@ -78,3 +80,6 @@ def test_handle_transcribe_formats_results(tmp_path: Path) -> None:
     assert "96 BPM" in status
     assert rows == [[60, "C4", 0.1, 0.6, 0.85]]
     assert midi_path == str(fake_midi)
+    assert musicxml_path is not None
+    assert Path(musicxml_path).is_file()
+    assert musicxml_path.endswith(".musicxml")
