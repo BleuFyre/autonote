@@ -12,33 +12,58 @@ from autonote.config import (
     MIN_BPM,
     TIME_SIGNATURES,
 )
+from autonote.transcription import transcribe_audio
+
+NOTE_TABLE_HEADERS = [
+    "MIDI Note",
+    "Note Name",
+    "Start (s)",
+    "End (s)",
+    "Confidence",
+]
 
 
-def handle_transcribe_placeholder(
+def handle_transcribe(
     audio_path: str | None,
     key_signature: str,
     time_signature: str,
     bpm: float | int | None,
-) -> str:
-    """Validate UI inputs and return a placeholder status message.
-
-    Transcription is intentionally not implemented in this UI-only increment.
-    """
+) -> tuple[str, list[list[int | float | str]], str | None]:
+    """Run Basic Pitch transcription and format results for the Gradio UI."""
     if not audio_path:
-        return "Please record audio or upload an audio file before transcribing."
-
-    path = Path(audio_path)
-    if not path.is_file():
-        return f"Audio file could not be found: {audio_path}"
+        return (
+            "Please record audio or upload an audio file before transcribing.",
+            [],
+            None,
+        )
 
     if bpm is None or not (MIN_BPM <= float(bpm) <= MAX_BPM):
-        return f"Please enter a tempo between {MIN_BPM} and {MAX_BPM} BPM."
+        return (
+            f"Please enter a tempo between {MIN_BPM} and {MAX_BPM} BPM.",
+            [],
+            None,
+        )
 
-    return (
-        f"Ready to transcribe '{path.name}' "
-        f"(Key: {key_signature}, Time Signature: {time_signature}, Tempo: {int(bpm)} BPM). "
-        "Transcription is not implemented yet."
+    try:
+        result = transcribe_audio(audio_path)
+    except (ValueError, FileNotFoundError, RuntimeError) as exc:
+        return str(exc), [], None
+
+    rows: list[list[int | float | str]] = [
+        [
+            note.midi_note,
+            note.note_name,
+            note.start_time,
+            note.end_time,
+            note.confidence,
+        ]
+        for note in result.note_events
+    ]
+    status = (
+        f"Detected {len(result.note_events)} note(s) in '{Path(audio_path).name}' "
+        f"(Settings: {key_signature}, {time_signature}, {int(bpm)} BPM)."
     )
+    return status, rows, result.midi_path
 
 
 def build_ui() -> gr.Blocks:
@@ -82,16 +107,26 @@ def build_ui() -> gr.Blocks:
             interactive=False,
             placeholder="Record or upload audio, adjust settings, and click Transcribe.",
         )
+        notes_table = gr.Dataframe(
+            label="Detected Notes",
+            headers=NOTE_TABLE_HEADERS,
+            datatype=["number", "str", "number", "number", "number"],
+            interactive=False,
+        )
+        midi_download = gr.File(
+            label="Generated MIDI",
+            interactive=False,
+        )
 
         transcribe_button.click(
-            fn=handle_transcribe_placeholder,
+            fn=handle_transcribe,
             inputs=[
                 audio_input,
                 key_signature_input,
                 time_signature_input,
                 bpm_input,
             ],
-            outputs=status_output,
+            outputs=[status_output, notes_table, midi_download],
         )
 
     return demo
