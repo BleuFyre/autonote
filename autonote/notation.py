@@ -23,11 +23,18 @@ def parse_key_signature(key_signature: str) -> key.Key:
 
 
 def estimate_quarter_note_beats(note_event: NoteEvent, bpm: float) -> float:
-    """Map a NoteEvent duration to a simple whole-beat quarterLength."""
+    """Map a NoteEvent duration to the nearest eighth-note (0.5 beat) increment."""
     quarter_seconds = 60.0 / float(bpm)
     duration_seconds = max(0.0, note_event.end_time - note_event.start_time)
-    beats = round(duration_seconds / quarter_seconds)
-    return float(max(1, beats))
+    beats = round((duration_seconds / quarter_seconds) * 2.0) / 2.0
+    return float(max(0.5, beats))
+
+
+def quantize_onset_beats(start_time: float, origin_time: float, bpm: float) -> float:
+    """Map a note onset time (relative to origin_time) to the 0.5-beat grid."""
+    quarter_seconds = 60.0 / float(bpm)
+    elapsed_seconds = max(0.0, start_time - origin_time)
+    return float(round((elapsed_seconds / quarter_seconds) * 2.0) / 2.0)
 
 
 def note_events_to_score(
@@ -45,6 +52,7 @@ def note_events_to_score(
     part.append(meter.TimeSignature(time_signature))
     part.append(tempo.MetronomeMark(number=float(bpm)))
 
+    origin_time = note_events[0].start_time if note_events else 0.0
     for event in note_events:
         m21_note = note.Note(
             event.midi_note,
@@ -55,7 +63,8 @@ def note_events_to_score(
             and m21_note.pitch.accidental.name == "natural"
         ):
             m21_note.pitch.accidental = None
-        part.append(m21_note)
+        onset_beats = quantize_onset_beats(event.start_time, origin_time, float(bpm))
+        part.insert(onset_beats, m21_note)
 
     part.makeMeasures(inPlace=True)
     score.append(part)

@@ -3,7 +3,12 @@
 from pathlib import Path
 from music21 import clef, converter, key, meter, note, stream, tempo
 
-from autonote.notation import export_musicxml, note_events_to_score
+from autonote.notation import (
+    estimate_quarter_note_beats,
+    export_musicxml,
+    note_events_to_score,
+    quantize_onset_beats,
+)
 from autonote.transcription import NoteEvent
 
 
@@ -109,3 +114,80 @@ def test_c_major_scale_has_no_unnecessary_natural_accidentals() -> None:
     xml_path = Path(export_musicxml(score, stem="test1_no_naturals"))
     xml_text = xml_path.read_text(encoding="utf-8")
     assert "<accidental>" not in xml_text
+
+
+def test_quarter_and_eighth_note_durations_with_timing_deviations() -> None:
+    """Quarter (~0.429s) and eighth (~0.214s) notes at 140 BPM tolerate jitter."""
+    quarter = NoteEvent(67, "G4", start_time=0.0, end_time=0.41, confidence=0.7)
+    eighth = NoteEvent(69, "A4", start_time=0.43, end_time=0.66, confidence=0.7)
+    short_eighth = NoteEvent(71, "B4", start_time=0.65, end_time=0.81, confidence=0.7)
+
+    assert estimate_quarter_note_beats(quarter, 140) == 1.0
+    assert estimate_quarter_note_beats(eighth, 140) == 0.5
+    assert estimate_quarter_note_beats(short_eighth, 140) == 0.5
+
+
+def test_onset_quantization_to_eighth_note_grid() -> None:
+    """Onset times snap to 0.5-beat grid positions relative to the first note."""
+    origin = 0.64
+    # At 140 BPM, 0.5 beat = ~0.214s, 1.0 beat = ~0.429s, 1.5 beats = ~0.643s
+    assert quantize_onset_beats(0.64, origin, 140) == 0.0
+    assert quantize_onset_beats(0.86, origin, 140) == 0.5
+    assert quantize_onset_beats(1.06, origin, 140) == 1.0
+    assert quantize_onset_beats(1.29, origin, 140) == 1.5
+
+
+def test_six_eighth_notes_fill_one_three_four_measure() -> None:
+    """Six eighth notes at 140 BPM fill exactly one 3/4 measure."""
+    eighth_sec = 60.0 / 140.0 / 2.0
+    events = [
+        NoteEvent(
+            midi_note=67 + idx,
+            note_name="",
+            start_time=idx * eighth_sec,
+            end_time=(idx + 1) * eighth_sec - 0.01,
+            confidence=0.7,
+        )
+        for idx in range(6)
+    ]
+
+    score = note_events_to_score(events, "G Major", "3/4", 140)
+    measures = list(score.parts[0].getElementsByClass(stream.Measure))
+    assert len(measures) == 1
+    m_notes = list(measures[0].getElementsByClass(note.Note))
+    assert len(m_notes) == 6
+    assert all(n.quarterLength == 0.5 for n in m_notes)
+
+
+def test_mixed_quarter_and_eighth_notes_in_g_major_three_four() -> None:
+    """Mixed quarter/eighth notes group across 3/4 measures with G major spelling."""
+    quarter_sec = 60.0 / 140.0
+    eighth_sec = quarter_sec / 2.0
+    # Measure 1 (3 beats): Q (1.0) + E (0.5) + E (0.5) + Q (1.0) = 3.0 beats
+    # Measure 2 (3 beats): Q (1.0) + Q (1.0) + Q (1.0) = 3.0 beats
+    specs = [
+        (67, 0.0, quarter_sec),  # G4 Q
+        (69, quarter_sec, quarter_sec + eighth_sec),  # A4 E
+        (71, quarter_sec + eighth_sec, 2 * quarter_sec),  # B4 E
+        (66, 2 * quarter_sec, 3 * quarter_sec),  # F#4 Q
+        (67, 3 * quarter_sec, 4 * quarter_sec),  # G4 Q
+        (71, 4 * quarter_sec, 5 * quarter_sec),  # B4 Q
+        (74, 5 * quarter_sec, 6 * quarter_sec),  # D5 Q
+    ]
+    events = [
+        NoteEvent(midi, "", start, end - 0.01, 0.7) for midi, start, end in specs
+    ]
+
+    score = note_events_to_score(events, "G Major", "3/4", 140)
+    measures = list(score.parts[0].getElementsByClass(stream.Measure))
+    assert len(measures) == 2
+
+    ks = measures[0].getElementsByClass(key.Key)[0]
+    assert ks.tonic.name == "G"
+    assert ks.mode == "major"
+
+    m1_notes = list(measures[0].getElementsByClass(note.Note))
+    m2_notes = list(measures[1].getElementsByClass(note.Note))
+    assert [n.quarterLength for n in m1_notes] == [1.0, 0.5, 0.5, 1.0]
+    assert [n.nameWithOctave for n in m1_notes] == ["G4", "A4", "B4", "F#4"]
+    assert [n.quarterLength for n in m2_notes] == [1.0, 1.0, 1.0]
